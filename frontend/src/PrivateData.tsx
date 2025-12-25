@@ -17,9 +17,16 @@ import { useState, useMemo, useEffect } from "react";
 import { SuiClient } from "@mysten/sui/client";
 
 // Contract package ID - should be set after deployment
-const PACKAGE_ID = import.meta.env.VITE_PACKAGE_ID || "0xa639022ad93d46dd53b12856168799d0443d39706bb7aaf7f5165b9ea38f6808";
+const PACKAGE_ID = import.meta.env.VITE_PACKAGE_ID || "";
 const MODULE_NAME = "private_data";
 const ENCRYPTION_THRESHOLD = 1;
+
+interface PrivateDataObject {
+  objectId: string;
+  creator: string;
+  nonce: Uint8Array<ArrayBuffer>;
+  data: Uint8Array<ArrayBuffer>;
+}
 
 export function PrivateData() {
   const currentAccount = useCurrentAccount();
@@ -65,12 +72,22 @@ export function PrivateData() {
     }
   );
 
-  useEffect(() => {
-    console.log("ownedObjects changed:", ownedObjects);
-  }, [ownedObjects]);
+  const clientObjects = ownedObjects?.data.map((obj) => {
+    if (!obj.data?.content || !("fields" in obj.data.content)) {
+      return null;
+    }
+    return {
+      objectId: obj.data?.objectId || "",
+      creator: (obj.data?.content?.fields as any).creator || "",
+      nonce: new Uint8Array((obj.data?.content?.fields as any).nonce as Uint8Array<ArrayBuffer>),
+      data: new Uint8Array((obj.data?.content?.fields as any).data as Uint8Array<ArrayBuffer>),
+    }
+  }).filter((obj) => obj !== null);
 
-  const handleDecrypt = async (object: any) => {
-    setIsDecrypting(object.data?.objectId);
+
+
+  const handleDecrypt = async (obj: PrivateDataObject) => {
+    setIsDecrypting(obj.objectId);
 
     const sessionKey = await SessionKey.create({
       address: currentAccount?.address as string,
@@ -80,8 +97,6 @@ export function PrivateData() {
     });
 
     const message = await sessionKey.getPersonalMessage();
-    console.log("message", message);
-    console.log("caner 1");
 
     // Wrap signPersonalMessage in a Promise so we can await onSuccess before proceeding
     await new Promise<void>((resolve, reject) => {
@@ -92,7 +107,6 @@ export function PrivateData() {
         {
           onSuccess: async ({ signature }) => {
             try {
-              console.log("signature", signature);
               await sessionKey.setPersonalMessageSignature(signature); // Initialization complete
               resolve();
             } catch (e) {
@@ -107,18 +121,12 @@ export function PrivateData() {
       );
     });
 
-
     // Fix: Properly combine creator and nonce as Uint8Array, then convert to hex.
-    const creatorBytes = fromHex(object.data?.content?.fields.creator);
-    const nonceBytes = object.data?.content?.fields.nonce instanceof Uint8Array
-      ? object.data?.content?.fields.nonce
-      : new Uint8Array(object.data?.content?.fields.nonce);
+    const creatorBytes = fromHex(obj.creator);
+    const nonceBytes = obj.nonce;
 
     // Combine into a single Uint8Array
-    const idArray = new Uint8Array(creatorBytes.length + nonceBytes.length);
-    idArray.set(creatorBytes, 0);
-    idArray.set(nonceBytes, creatorBytes.length);
-
+    const idArray = new Uint8Array([...creatorBytes, ...nonceBytes]);
     const idHex = toHex(idArray);
 
     try {
@@ -129,31 +137,19 @@ export function PrivateData() {
         target: `${PACKAGE_ID}::${MODULE_NAME}::seal_approve`,
         arguments: [
           tx.pure.vector("u8", idArray),
-          tx.object(object.data?.objectId),
+          tx.object(obj.objectId),
         ],
       });
 
       const txBytesResult = await tx.build({ client: suiClient, onlyTransactionKind: true });
 
       // Ensure txBytes is Uint8Array (tx.build returns Uint8Array)
-      const txBytes = txBytesResult instanceof Uint8Array 
-        ? txBytesResult 
+      const txBytes = txBytesResult instanceof Uint8Array
+        ? txBytesResult
         : new Uint8Array(txBytesResult);
 
-      // Convert data field to Uint8Array if needed
-      let dataBytes: Uint8Array;
-      const rawData = object.data?.content?.fields.data;
-      if (rawData instanceof Uint8Array) {
-        dataBytes = rawData;
-      } else if (typeof rawData === 'string') {
-        // If it's a hex string, convert it
-        dataBytes = fromHex(rawData);
-      } else if (Array.isArray(rawData)) {
-        // If it's an array, convert to Uint8Array
-        dataBytes = new Uint8Array(rawData);
-      } else {
-        throw new Error(`Unexpected data format: ${typeof rawData}`);
-      }
+
+      const dataBytes = obj.data;
 
       // Fetch decryption keys
       await sealClient?.fetchKeys({
@@ -175,12 +171,12 @@ export function PrivateData() {
       }
 
       const decryptedData = new TextDecoder().decode(decryptedBytes);
-      setDecryptedData((prev) => ({ ...prev, [object.data?.objectId]: decryptedData }));
+      setDecryptedData((prev) => ({ ...prev, [obj.objectId]: decryptedData }));
     } catch (error) {
       console.error("Decryption failed:", error);
       setDecryptedData((prev) => ({
         ...prev,
-        [object.data?.objectId]: "Failed to decrypt data"
+        [obj.objectId]: "Failed to decrypt data"
       }));
     } finally {
       setIsDecrypting(null);
@@ -206,9 +202,6 @@ export function PrivateData() {
       id,
       data: dataBytes,
     });
-
-    console.log("dataBytes", dataBytes);
-    console.log("encryptedBytes", encryptedBytes);
 
     const tx = new Transaction();
     tx.moveCall({
@@ -253,7 +246,7 @@ export function PrivateData() {
     );
   }
 
-  if (PACKAGE_ID === "0x0") {
+  if (PACKAGE_ID === "") {
     return (
       <Card>
         <Box p="4">
@@ -322,33 +315,33 @@ export function PrivateData() {
             Your Private Data Objects
           </Heading>
           <Flex direction="column" gap="3">
-            {ownedObjects?.data.map((object) => (
-              <Card key={object.data?.objectId} variant="surface">
+            {clientObjects?.map((obj) => (
+              <Card key={obj.objectId} variant="surface">
                 <Box p="3">
                   <Flex direction="column" gap="2">
                     <Flex justify="between" align="center" wrap="wrap" gap="2">
                       <Text size="2" weight="medium">Object ID:
                       </Text>
                       <Badge variant="soft" style={{ wordBreak: "break-all", maxWidth: "100%" }}>
-                        {object.data?.objectId}
+                        {obj.objectId}
                       </Badge>
                     </Flex>
                     <Flex justify="between" align="center" wrap="wrap" gap="2">
                       <Text size="2" weight="medium">Creator: </Text>
                       <Text size="1" color="gray" style={{ wordBreak: "break-all", maxWidth: "100%" }}>
-                        {object.data?.content?.fields.creator}
+                        {obj.creator}
                       </Text>
                     </Flex>
                     <Flex justify="between" align="center" wrap="wrap" gap="2">
                       <Text size="2" weight="medium">Nonce: </Text>
                       <Text size="1" color="gray" style={{ wordBreak: "break-all", maxWidth: "100%" }}>
-                        {new TextDecoder().decode(new Uint8Array(object.data?.content?.fields.nonce))}
+                        [{Array.from(obj.nonce).toString()}]
                       </Text>
                     </Flex>
                     <Flex justify="between" align="center" wrap="wrap" gap="2">
                       <Text size="2" weight="medium">Data: </Text>
                       <Text size="1" color="gray" style={{ wordBreak: "break-all", maxWidth: "100%" }}>
-                        {object.data?.content?.fields.data.length} bytes
+                        {obj.data.length} bytes
                       </Text>
                     </Flex>
                     <Separator size="2" />
@@ -356,13 +349,13 @@ export function PrivateData() {
                       <Button
                         variant="outline"
                         size="2"
-                        onClick={() => handleDecrypt(object)}
-                        disabled={isDecrypting === object.data?.objectId}
+                        onClick={() => handleDecrypt(obj)}
+                        disabled={isDecrypting === obj.objectId}
                       >
-                        {isDecrypting === object.data?.objectId ? "Decrypting..." : "Decrypt Data"}
+                        {isDecrypting === obj.objectId ? "Decrypting..." : "Decrypt Data"}
                       </Button>
                       <Text size="1" color="gray" style={{ wordBreak: "break-all", maxWidth: "100%" }}>
-                        {decryptedData[object.data?.objectId] ? "Decrypted Data: " + decryptedData[object.data?.objectId] : "No decrypted data"}
+                        {decryptedData[obj.objectId] ? "Decrypted Data: " + decryptedData[obj.objectId] : "No decrypted data"}
                       </Text>
                     </Flex>
                   </Flex>
