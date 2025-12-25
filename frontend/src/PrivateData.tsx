@@ -13,7 +13,7 @@ import {
   Separator,
 } from "@radix-ui/themes";
 import { SealClient, SessionKey } from "@mysten/seal";
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 
 const PACKAGE_ID = import.meta.env.VITE_PACKAGE_ID || "";
 const MODULE_NAME = "private_data";
@@ -37,6 +37,8 @@ export function PrivateData() {
   const { mutate: signPersonalMessage } = useSignPersonalMessage();
   const [isDecrypting, setIsDecrypting] = useState<string | null>(null);
   const [decryptedData, setDecryptedData] = useState<Record<string, string>>({});
+  const [newObjectIds, setNewObjectIds] = useState<Set<string>>(new Set());
+  const previousObjectIdsRef = useRef<Set<string>>(new Set());
 
   const serverObjectIds = ["0x73d05d62c18d9374e3ea529e8e0ed6161da1a141a94d3f76ae3fe4e99356db75", "0xf5d14a81a982144ae441cd7d64b09027f116a468bd36e7eca494f750591623c8"];
 
@@ -135,6 +137,20 @@ export function PrivateData() {
 
     fetchTimestamps();
   }, [clientObjects, suiClient]);
+
+  useEffect(() => {
+    const currentIds = new Set(objectsWithTimestamps.map(obj => obj.objectId));
+    const newIds = objectsWithTimestamps
+      .filter(obj => !previousObjectIdsRef.current.has(obj.objectId))
+      .map(obj => obj.objectId);
+
+    if (newIds.length > 0 && previousObjectIdsRef.current.size > 0) {
+      setNewObjectIds(new Set(newIds));
+      setTimeout(() => setNewObjectIds(new Set()), 600);
+    }
+
+    previousObjectIdsRef.current = currentIds;
+  }, [objectsWithTimestamps]);
 
   const handleDecrypt = async (obj: PrivateDataObject) => {
     setIsDecrypting(obj.objectId);
@@ -301,12 +317,28 @@ export function PrivateData() {
   }
 
   return (
-    <Flex direction="column" gap="4" style={{ width: "100%", maxWidth: "100%" }}>
-      <Heading size="6">Private Data Management with Seal</Heading>
-      <Text size="2" color="gray">
-        Store encrypted data using Seal. Only you can decrypt your data. Ownership transfer moves
-        custody without exposing the data.
-      </Text>
+    <>
+      <style>{`
+        @keyframes slideInDown {
+          from {
+            opacity: 0;
+            transform: translateY(-20px);
+          }
+          to {
+            opacity: 1;
+            transform: translateY(0);
+          }
+        }
+        .new-item {
+          animation: slideInDown 0.5s ease-out;
+        }
+      `}</style>
+      <Flex direction="column" gap="4" style={{ width: "100%", maxWidth: "100%" }}>
+        <Heading size="6">Private Data Management with Seal</Heading>
+        <Text size="2" color="gray">
+          Store encrypted data using Seal. Only you can decrypt your data. Ownership transfer moves
+          custody without exposing the data.
+        </Text>
 
       <Card>
         <Box p="4">
@@ -344,7 +376,11 @@ export function PrivateData() {
           </Heading>
           <Flex direction="column" gap="3">
             {objectsWithTimestamps.map((obj) => (
-              <Card key={obj.objectId} variant="surface">
+              <Card
+                key={obj.objectId}
+                variant="surface"
+                className={newObjectIds.has(obj.objectId) ? "new-item" : ""}
+              >
                 <Box p="3">
                   <Flex direction="column" gap="2">
                     {obj.timestamp ? (
@@ -402,7 +438,7 @@ export function PrivateData() {
           </Flex>
         </Box>
       </Card>
-
-    </Flex>
+      </Flex>
+    </>
   );
 }
