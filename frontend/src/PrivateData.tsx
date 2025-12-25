@@ -54,7 +54,7 @@ export function PrivateData() {
   }, [suiClient]);
 
   // Fetch owned objects filtered by PrivateData type
-  const { data: ownedObjects, refetch: refetchOwnedObjects } = useSuiClientQuery( 
+  const { data: ownedObjects, refetch: refetchOwnedObjects } = useSuiClientQuery(
     "getOwnedObjects",
     {
       owner: currentAccount?.address as string,
@@ -67,7 +67,7 @@ export function PrivateData() {
       },
     },
     {
-      enabled: !!currentAccount && PACKAGE_ID !== "0x0",
+      enabled: !!currentAccount && PACKAGE_ID !== "",
     }
   );
 
@@ -346,9 +346,11 @@ export function PrivateData() {
                       >
                         {isDecrypting === obj.objectId ? "Decrypting..." : "Decrypt Data"}
                       </Button>
-                      <Text size="1" color="gray" style={{ wordBreak: "break-all", maxWidth: "100%" }}>
-                        {decryptedData[obj.objectId] ? "Decrypted Data: " + decryptedData[obj.objectId] : "No decrypted data"}
-                      </Text>
+                      {decryptedData[obj.objectId] ? (
+                        <Text size="2" color="green">Decrypted Data: {`${decryptedData[obj.objectId]}`}</Text>
+                      ) : (
+                        <Text size="2" color="gray">No decrypted data</Text>
+                      )}
                     </Flex>
                   </Flex>
                 </Box>
