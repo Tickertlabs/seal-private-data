@@ -13,7 +13,7 @@ import {
   Separator,
 } from "@radix-ui/themes";
 import { SealClient, SessionKey } from "@mysten/seal";
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 
 const PACKAGE_ID = import.meta.env.VITE_PACKAGE_ID || "";
 const MODULE_NAME = "private_data";
@@ -24,6 +24,8 @@ interface PrivateDataObject {
   creator: string;
   nonce: Uint8Array;
   data: Uint8Array;
+  previousTransaction?: string;
+  timestamp?: number;
 }
 
 export function PrivateData() {
@@ -61,17 +63,18 @@ export function PrivateData() {
       options: {
         showContent: true,
         showType: true,
+        showPreviousTransaction: true,
       },
     },
     {
       enabled: !!currentAccount && PACKAGE_ID !== "",
     }
   );
-  
-  console.log(ownedObjects);
 
-  const clientObjects: PrivateDataObject[] =
-    ownedObjects?.data
+  const clientObjects: PrivateDataObject[] = useMemo(() => {
+    if (!ownedObjects?.data) return [];
+
+    return ownedObjects.data
       .map((obj) => {
         if (!obj.data?.content || !("fields" in obj.data.content)) {
           return null;
@@ -82,9 +85,56 @@ export function PrivateData() {
           creator: fields.creator || "",
           nonce: new Uint8Array(fields.nonce),
           data: new Uint8Array(fields.data),
+          previousTransaction: obj.data?.previousTransaction,
         } as PrivateDataObject;
       })
-      .filter((obj): obj is PrivateDataObject => obj !== null) || [];
+      .filter((obj): obj is PrivateDataObject => obj !== null);
+  }, [ownedObjects]);
+
+  const [objectsWithTimestamps, setObjectsWithTimestamps] = useState<PrivateDataObject[]>(clientObjects);
+
+  useEffect(() => {
+    const fetchTimestamps = async () => {
+      if (!clientObjects.length || !suiClient) {
+        setObjectsWithTimestamps(clientObjects);
+        return;
+      }
+
+      const objectsWithTimestamps = await Promise.all(
+        clientObjects.map(async (obj) => {
+          if (!obj.previousTransaction) return { ...obj, timestamp: 0 };
+
+          try {
+            const tx = await suiClient.getTransactionBlock({
+              digest: obj.previousTransaction,
+              options: { showEffects: false },
+            });
+            const timestamp = tx.timestampMs ? Number(tx.timestampMs) : 0;
+            return { ...obj, timestamp };
+          } catch (error) {
+            console.error(`Error fetching transaction ${obj.previousTransaction}:`, error);
+            return { ...obj, timestamp: 0 };
+          }
+        })
+      );
+
+      const sorted = objectsWithTimestamps.sort((a, b) => {
+        if (a.timestamp && b.timestamp) {
+          return b.timestamp - a.timestamp;
+        }
+        if (a.timestamp) return -1;
+        if (b.timestamp) return 1;
+        if (a.previousTransaction && b.previousTransaction) {
+          return b.previousTransaction.localeCompare(a.previousTransaction);
+        }
+        return 0;
+      });
+
+      setObjectsWithTimestamps(sorted);
+    };
+
+    fetchTimestamps();
+  }, [clientObjects, suiClient]);
 
   const handleDecrypt = async (obj: PrivateDataObject) => {
     setIsDecrypting(obj.objectId);
@@ -293,10 +343,18 @@ export function PrivateData() {
             Your Private Data Objects
           </Heading>
           <Flex direction="column" gap="3">
-            {clientObjects?.map((obj) => (
+            {objectsWithTimestamps.map((obj) => (
               <Card key={obj.objectId} variant="surface">
                 <Box p="3">
                   <Flex direction="column" gap="2">
+                    {obj.timestamp ? (
+                      <Flex justify="between" align="center" wrap="wrap" gap="2">
+                        <Text size="2" weight="medium">Created:</Text>
+                        <Text size="1" color="gray">
+                          {new Date(obj.timestamp).toLocaleString()}
+                        </Text>
+                      </Flex>
+                    ) : null}
                     <Flex justify="between" align="center" wrap="wrap" gap="2">
                       <Text size="2" weight="medium">Object ID:</Text>
                       <Badge variant="soft" style={{ wordBreak: "break-all", maxWidth: "100%" }}>
