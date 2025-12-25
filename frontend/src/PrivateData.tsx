@@ -70,6 +70,7 @@ export function PrivateData() {
   }, [ownedObjects]);
 
   const handleDecrypt = async (object: any) => {
+    setIsDecrypting(object.data?.objectId);
 
     const sessionKey = await SessionKey.create({
       address: currentAccount?.address as string,
@@ -107,42 +108,83 @@ export function PrivateData() {
     });
 
 
-    //const id = [object.data?.content?.fields.creator.split("0x")[1], new TextDecoder().decode(new Uint8Array(object.data?.content?.fields.nonce))];
-    
-    const id = toHex(new Uint8Array([...fromHex(object.data?.content?.fields.creator), object.data?.content?.fields.nonce]));
-    console.log("id caner", id);
-    const idArray = new Uint8Array(id);
+    // Fix: Properly combine creator and nonce as Uint8Array, then convert to hex.
+    const creatorBytes = fromHex(object.data?.content?.fields.creator);
+    const nonceBytes = object.data?.content?.fields.nonce instanceof Uint8Array
+      ? object.data?.content?.fields.nonce
+      : new Uint8Array(object.data?.content?.fields.nonce);
+
+    // Combine into a single Uint8Array
+    const idArray = new Uint8Array(creatorBytes.length + nonceBytes.length);
+    idArray.set(creatorBytes, 0);
+    idArray.set(nonceBytes, creatorBytes.length);
+
     const idHex = toHex(idArray);
-    console.log("idHex caner", idHex);
 
-    const tx = new Transaction();
-    tx.moveCall({
-      target: `${PACKAGE_ID}::${MODULE_NAME}::seal_approve`,
-      arguments: [
-        tx.pure.vector("u8", idArray),
-        tx.object(object.data?.objectId),
-      ],
-    });
-    console.log("caner 2");
+    try {
+      // Remove noisy logs and clarify intent.
+      // Build the transaction to approve decryption
+      const tx = new Transaction();
+      tx.moveCall({
+        target: `${PACKAGE_ID}::${MODULE_NAME}::seal_approve`,
+        arguments: [
+          tx.pure.vector("u8", idArray),
+          tx.object(object.data?.objectId),
+        ],
+      });
 
-    const txBytesResult = await tx.build({ client: suiClient, onlyTransactionKind: true });
+      const txBytesResult = await tx.build({ client: suiClient, onlyTransactionKind: true });
 
-    await sealClient?.fetchKeys({
-      ids: [idHex], // Use hex string directly (as in encrypt)
-      txBytes: txBytesResult,
-      sessionKey,
-      threshold: ENCRYPTION_THRESHOLD,
-    });
+      // Ensure txBytes is Uint8Array (tx.build returns Uint8Array)
+      const txBytes = txBytesResult instanceof Uint8Array 
+        ? txBytesResult 
+        : new Uint8Array(txBytesResult);
 
-    const decryptedBytes = await sealClient?.decrypt({
-      data: object.data?.content?.fields.data,
-      sessionKey,
-      txBytes: txBytesResult,
-    }) as Uint8Array;
-    const decryptedData = new TextDecoder().decode(decryptedBytes);
-    console.log("decryptedData", decryptedData);
-    setIsDecrypting(null);
-    setDecryptedData((prev) => ({ ...prev, [object.data?.objectId]: decryptedData }));
+      // Convert data field to Uint8Array if needed
+      let dataBytes: Uint8Array;
+      const rawData = object.data?.content?.fields.data;
+      if (rawData instanceof Uint8Array) {
+        dataBytes = rawData;
+      } else if (typeof rawData === 'string') {
+        // If it's a hex string, convert it
+        dataBytes = fromHex(rawData);
+      } else if (Array.isArray(rawData)) {
+        // If it's an array, convert to Uint8Array
+        dataBytes = new Uint8Array(rawData);
+      } else {
+        throw new Error(`Unexpected data format: ${typeof rawData}`);
+      }
+
+      // Fetch decryption keys
+      await sealClient?.fetchKeys({
+        ids: [idHex],
+        txBytes: txBytes,
+        sessionKey,
+        threshold: ENCRYPTION_THRESHOLD,
+      });
+
+      // Decrypt the data
+      const decryptedBytes = await sealClient?.decrypt({
+        data: dataBytes,
+        sessionKey,
+        txBytes: txBytes,
+      }) as Uint8Array;
+
+      if (!decryptedBytes) {
+        throw new Error("Failed to decrypt: No data returned");
+      }
+
+      const decryptedData = new TextDecoder().decode(decryptedBytes);
+      setDecryptedData((prev) => ({ ...prev, [object.data?.objectId]: decryptedData }));
+    } catch (error) {
+      console.error("Decryption failed:", error);
+      setDecryptedData((prev) => ({
+        ...prev,
+        [object.data?.objectId]: "Failed to decrypt data"
+      }));
+    } finally {
+      setIsDecrypting(null);
+    }
   };
 
   const handleCreate = async () => {
