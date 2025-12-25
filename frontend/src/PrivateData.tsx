@@ -15,7 +15,6 @@ import {
 import { SealClient, SessionKey } from "@mysten/seal";
 import { useState, useMemo } from "react";
 
-// Contract package ID - should be set after deployment
 const PACKAGE_ID = import.meta.env.VITE_PACKAGE_ID || "";
 const MODULE_NAME = "private_data";
 const ENCRYPTION_THRESHOLD = 1;
@@ -23,8 +22,8 @@ const ENCRYPTION_THRESHOLD = 1;
 interface PrivateDataObject {
   objectId: string;
   creator: string;
-  nonce: Uint8Array<ArrayBuffer>;
-  data: Uint8Array<ArrayBuffer>;
+  nonce: Uint8Array;
+  data: Uint8Array;
 }
 
 export function PrivateData() {
@@ -35,7 +34,6 @@ export function PrivateData() {
   const { mutate: signAndExecute } = useSignAndExecuteTransaction();
   const { mutate: signPersonalMessage } = useSignPersonalMessage();
   const [isDecrypting, setIsDecrypting] = useState<string | null>(null);
-  const [sessionKey, setSessionKey] = useState<string | null>(null);
   const [decryptedData, setDecryptedData] = useState<Record<string, string>>({});
 
   const serverObjectIds = ["0x73d05d62c18d9374e3ea529e8e0ed6161da1a141a94d3f76ae3fe4e99356db75", "0xf5d14a81a982144ae441cd7d64b09027f116a468bd36e7eca494f750591623c8"];
@@ -53,7 +51,6 @@ export function PrivateData() {
     });
   }, [suiClient]);
 
-  // Fetch owned objects filtered by PrivateData type
   const { data: ownedObjects, refetch: refetchOwnedObjects } = useSuiClientQuery(
     "getOwnedObjects",
     {
@@ -70,20 +67,24 @@ export function PrivateData() {
       enabled: !!currentAccount && PACKAGE_ID !== "",
     }
   );
+  
+  console.log(ownedObjects);
 
-  const clientObjects = ownedObjects?.data.map((obj) => {
-    if (!obj.data?.content || !("fields" in obj.data.content)) {
-      return null;
-    }
-    return {
-      objectId: obj.data?.objectId || "",
-      creator: (obj.data?.content?.fields as any).creator || "",
-      nonce: new Uint8Array((obj.data?.content?.fields as any).nonce as Uint8Array<ArrayBuffer>),
-      data: new Uint8Array((obj.data?.content?.fields as any).data as Uint8Array<ArrayBuffer>),
-    }
-  }).filter((obj) => obj !== null);
-
-
+  const clientObjects: PrivateDataObject[] =
+    ownedObjects?.data
+      .map((obj) => {
+        if (!obj.data?.content || !("fields" in obj.data.content)) {
+          return null;
+        }
+        const fields = obj.data.content.fields as any;
+        return {
+          objectId: obj.data?.objectId || "",
+          creator: fields.creator || "",
+          nonce: new Uint8Array(fields.nonce),
+          data: new Uint8Array(fields.data),
+        } as PrivateDataObject;
+      })
+      .filter((obj): obj is PrivateDataObject => obj !== null) || [];
 
   const handleDecrypt = async (obj: PrivateDataObject) => {
     setIsDecrypting(obj.objectId);
@@ -91,22 +92,19 @@ export function PrivateData() {
     const sessionKey = await SessionKey.create({
       address: currentAccount?.address as string,
       packageId: PACKAGE_ID,
-      ttlMin: 10, // TTL of 10 minutes
+      ttlMin: 10,
       suiClient
     });
 
     const message = await sessionKey.getPersonalMessage();
 
-    // Wrap signPersonalMessage in a Promise so we can await onSuccess before proceeding
     await new Promise<void>((resolve, reject) => {
       signPersonalMessage(
-        {
-          message
-        },
+        { message },
         {
           onSuccess: async ({ signature }) => {
             try {
-              await sessionKey.setPersonalMessageSignature(signature); // Initialization complete
+              await sessionKey.setPersonalMessageSignature(signature);
               resolve();
             } catch (e) {
               reject(e);
@@ -120,16 +118,11 @@ export function PrivateData() {
       );
     });
 
-    // Fix: Properly combine creator and nonce as Uint8Array, then convert to hex.
     const creatorBytes = fromHex(obj.creator);
-    const nonceBytes = obj.nonce;
-
-    // Combine into a single Uint8Array
-    const idArray = new Uint8Array([...creatorBytes, ...nonceBytes]);
+    const idArray = new Uint8Array([...creatorBytes, ...obj.nonce]);
     const idHex = toHex(idArray);
 
     try {
-      // Build the transaction to approve decryption
       const tx = new Transaction();
       tx.moveCall({
         target: `${PACKAGE_ID}::${MODULE_NAME}::seal_approve`,
@@ -141,9 +134,6 @@ export function PrivateData() {
 
       const txBytesResult = await tx.build({ client: suiClient, onlyTransactionKind: true });
 
-      const dataBytes = obj.data;
-
-      // Fetch decryption keys
       await sealClient?.fetchKeys({
         ids: [idHex],
         txBytes: txBytesResult,
@@ -151,9 +141,8 @@ export function PrivateData() {
         threshold: ENCRYPTION_THRESHOLD,
       });
 
-      // Decrypt the data
       const decryptedBytes = await sealClient?.decrypt({
-        data: dataBytes,
+        data: obj.data,
         sessionKey,
         txBytes: txBytesResult,
       }) as Uint8Array;
@@ -177,15 +166,14 @@ export function PrivateData() {
 
   const handleCreate = async () => {
     if (!currentAccount || !data || !sealClient) {
-      alert("Please fill in both nonce and data fields and ensure SealClient is initialized");
+      alert("Please fill in data field and ensure SealClient is initialized");
       return;
     }
 
     setIsCreating(true);
-    const nonce = crypto.getRandomValues(new Uint8Array(5))
+    const nonce = crypto.getRandomValues(new Uint8Array(5));
     const addressBytes = fromHex(currentAccount.address);
     const dataBytes = new TextEncoder().encode(data);
-
     const id = toHex(new Uint8Array([...addressBytes, ...nonce]));
 
     const { encryptedObject: encryptedBytes } = await sealClient.encrypt({
@@ -270,7 +258,6 @@ export function PrivateData() {
         custody without exposing the data.
       </Text>
 
-      {/* Create New Private Data */}
       <Card>
         <Box p="4">
           <Heading size="4" mb="3">
@@ -300,7 +287,6 @@ export function PrivateData() {
         </Box>
       </Card>
 
-      {/* List Private Data Objects */}
       <Card>
         <Box p="4">
           <Heading size="4" mb="3">
@@ -312,8 +298,7 @@ export function PrivateData() {
                 <Box p="3">
                   <Flex direction="column" gap="2">
                     <Flex justify="between" align="center" wrap="wrap" gap="2">
-                      <Text size="2" weight="medium">Object ID:
-                      </Text>
+                      <Text size="2" weight="medium">Object ID:</Text>
                       <Badge variant="soft" style={{ wordBreak: "break-all", maxWidth: "100%" }}>
                         {obj.objectId}
                       </Badge>
@@ -347,7 +332,7 @@ export function PrivateData() {
                         {isDecrypting === obj.objectId ? "Decrypting..." : "Decrypt Data"}
                       </Button>
                       {decryptedData[obj.objectId] ? (
-                        <Text size="2" color="green">Decrypted Data: {`${decryptedData[obj.objectId]}`}</Text>
+                        <Text size="2" color="green">Decrypted Data: {decryptedData[obj.objectId]}</Text>
                       ) : (
                         <Text size="2" color="gray">No decrypted data</Text>
                       )}
