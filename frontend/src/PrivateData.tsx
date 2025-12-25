@@ -1,6 +1,6 @@
 import { useCurrentAccount, useSignAndExecuteTransaction, useSignPersonalMessage, useSuiClientQuery, useSuiClient } from "@mysten/dapp-kit";
 import { Transaction } from "@mysten/sui/transactions";
-import { fromHEX, fromHex, toHex } from "@mysten/sui/utils";
+import { fromHex, toHex } from "@mysten/sui/utils";
 import {
   Box,
   Button,
@@ -13,8 +13,7 @@ import {
   Separator,
 } from "@radix-ui/themes";
 import { SealClient, SessionKey } from "@mysten/seal";
-import { useState, useMemo, useEffect } from "react";
-import { SuiClient } from "@mysten/sui/client";
+import { useState, useMemo } from "react";
 
 // Contract package ID - should be set after deployment
 const PACKAGE_ID = import.meta.env.VITE_PACKAGE_ID || "";
@@ -130,7 +129,6 @@ export function PrivateData() {
     const idHex = toHex(idArray);
 
     try {
-      // Remove noisy logs and clarify intent.
       // Build the transaction to approve decryption
       const tx = new Transaction();
       tx.moveCall({
@@ -143,18 +141,12 @@ export function PrivateData() {
 
       const txBytesResult = await tx.build({ client: suiClient, onlyTransactionKind: true });
 
-      // Ensure txBytes is Uint8Array (tx.build returns Uint8Array)
-      const txBytes = txBytesResult instanceof Uint8Array
-        ? txBytesResult
-        : new Uint8Array(txBytesResult);
-
-
       const dataBytes = obj.data;
 
       // Fetch decryption keys
       await sealClient?.fetchKeys({
         ids: [idHex],
-        txBytes: txBytes,
+        txBytes: txBytesResult,
         sessionKey,
         threshold: ENCRYPTION_THRESHOLD,
       });
@@ -163,7 +155,7 @@ export function PrivateData() {
       const decryptedBytes = await sealClient?.decrypt({
         data: dataBytes,
         sessionKey,
-        txBytes: txBytes,
+        txBytes: txBytesResult,
       }) as Uint8Array;
 
       if (!decryptedBytes) {
