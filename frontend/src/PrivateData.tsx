@@ -54,7 +54,7 @@ export function PrivateData() {
   }, [suiClient]);
 
   // Fetch owned objects filtered by PrivateData type
-  const { data: ownedObjects } = useSuiClientQuery(
+  const { data: ownedObjects, refetch: refetchOwnedObjects } = useSuiClientQuery( 
     "getOwnedObjects",
     {
       owner: currentAccount?.address as string,
@@ -216,13 +216,13 @@ export function PrivateData() {
             },
           });
 
-          console.log("digest", digest);
           setIsCreating(false);
           setData("");
-          alert("Private data created successfully");
+          await refetchOwnedObjects();
         },
         onError: (error) => {
           console.error("Error creating private data:", error);
+          setIsCreating(false);
         },
       }
     );
