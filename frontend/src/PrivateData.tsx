@@ -14,6 +14,8 @@ import {
 } from "@radix-ui/themes";
 import { SealClient, SessionKey } from "@mysten/seal";
 import { useState, useMemo, useEffect, useRef } from "react";
+import { ExternalLinkIcon } from "@radix-ui/react-icons";
+import "./PrivateData.css";
 
 const PACKAGE_ID = import.meta.env.VITE_PACKAGE_ID || "";
 const MODULE_NAME = "private_data";
@@ -31,6 +33,11 @@ interface PrivateDataObject {
 export function PrivateData() {
   const currentAccount = useCurrentAccount();
   const suiClient = useSuiClient();
+
+  const getExplorerUrl = (objectId: string) => {
+    const network = import.meta.env.VITE_NETWORK || "testnet";
+    return `https://suiexplorer.com/object/${objectId}?network=${network}`;
+  };
   const [data, setData] = useState("");
   const [isCreating, setIsCreating] = useState(false);
   const { mutate: signAndExecute } = useSignAndExecuteTransaction();
@@ -317,28 +324,12 @@ export function PrivateData() {
   }
 
   return (
-    <>
-      <style>{`
-        @keyframes slideInDown {
-          from {
-            opacity: 0;
-            transform: translateY(-20px);
-          }
-          to {
-            opacity: 1;
-            transform: translateY(0);
-          }
-        }
-        .new-item {
-          animation: slideInDown 0.5s ease-out;
-        }
-      `}</style>
-      <Flex direction="column" gap="4" style={{ width: "100%", maxWidth: "100%" }}>
-        <Heading size="6">Private Data Management with Seal</Heading>
-        <Text size="2" color="gray">
-          Store encrypted data using Seal. Only you can decrypt your data. Ownership transfer moves
-          custody without exposing the data.
-        </Text>
+    <Flex direction="column" gap="4" className="private-data-container">
+      <Heading size="6">Private Data Management with Seal</Heading>
+      <Text size="2" color="gray">
+        Store encrypted data using Seal. Only you can decrypt your data. Ownership transfer moves
+        custody without exposing the data.
+      </Text>
 
       <Card>
         <Box p="4">
@@ -393,25 +384,37 @@ export function PrivateData() {
                     ) : null}
                     <Flex justify="between" align="center" wrap="wrap" gap="2">
                       <Text size="2" weight="medium">Object ID:</Text>
-                      <Badge variant="soft" style={{ wordBreak: "break-all", maxWidth: "100%" }}>
-                        {obj.objectId}
-                      </Badge>
+                      <Flex align="center" gap="2">
+                        <Badge variant="soft" className="object-id-badge">
+                          {obj.objectId}
+                          <button
+                            onClick={() => {
+                              window.open(getExplorerUrl(obj.objectId), "_blank");
+                            }}
+                            className="explorer-button"
+                            title="Open in Sui Explorer"
+                          >
+                            <ExternalLinkIcon width="16" height="16" />
+                          </button>
+                        </Badge>
+
+                      </Flex>
                     </Flex>
                     <Flex justify="between" align="center" wrap="wrap" gap="2">
                       <Text size="2" weight="medium">Creator: </Text>
-                      <Text size="1" color="gray" style={{ wordBreak: "break-all", maxWidth: "100%" }}>
+                      <Text size="1" color="gray" className="break-word">
                         {obj.creator}
                       </Text>
                     </Flex>
                     <Flex justify="between" align="center" wrap="wrap" gap="2">
                       <Text size="2" weight="medium">Nonce: </Text>
-                      <Text size="1" color="gray" style={{ wordBreak: "break-all", maxWidth: "100%" }}>
+                      <Text size="1" color="gray" className="break-word">
                         [{Array.from(obj.nonce).toString()}]
                       </Text>
                     </Flex>
                     <Flex justify="between" align="center" wrap="wrap" gap="2">
                       <Text size="2" weight="medium">Data: </Text>
-                      <Text size="1" color="gray" style={{ wordBreak: "break-all", maxWidth: "100%" }}>
+                      <Text size="1" color="gray" className="break-word">
                         {obj.data.length} bytes
                       </Text>
                     </Flex>
@@ -438,7 +441,6 @@ export function PrivateData() {
           </Flex>
         </Box>
       </Card>
-      </Flex>
-    </>
+    </Flex>
   );
 }

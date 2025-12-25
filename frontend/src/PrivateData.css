@@ -1,0 +1,45 @@
+@keyframes slideInDown {
+  from {
+    opacity: 0;
+    transform: translateY(-20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.new-item {
+  animation: slideInDown 0.5s ease-out;
+}
+
+.private-data-container {
+  width: 100%;
+  max-width: 100%;
+}
+
+.object-id-badge {
+  word-break: break-all;
+  max-width: 100%;
+}
+
+.explorer-button {
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  color: var(--gray-11);
+  transition: color 0.2s;
+}
+
+.explorer-button:hover {
+  color: var(--gray-12);
+}
+
+.break-word {
+  word-break: break-all;
+  max-width: 100%;
+}
+
