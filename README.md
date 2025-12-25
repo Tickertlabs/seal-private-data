@@ -60,13 +60,14 @@ sui move build
 
 ### Frontend Environment Variables
 
-Create a `.env` file in the `frontend` directory:
+Copy the example environment file and create your `.env` file:
 
-```env
-VITE_PACKAGE_ID=your_package_id_here
+```bash
+cd frontend
+cp .env.example .env
 ```
 
-Replace `your_package_id_here` with your deployed contract package ID.
+Add the published `PACKAGE_ID` to your `.env` file:
 
 ## Deployment
 
