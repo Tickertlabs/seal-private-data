@@ -46,6 +46,10 @@ export function PrivateData() {
   const [decryptedData, setDecryptedData] = useState<Record<string, string>>({});
   const [newObjectIds, setNewObjectIds] = useState<Set<string>>(new Set());
   const previousObjectIdsRef = useRef<Set<string>>(new Set());
+  const [sessionKey, setSessionKey] = useState<SessionKey | null>(null);
+  const [sessionKeyCreatedAt, setSessionKeyCreatedAt] = useState<number | null>(null);
+  const [remainingTime, setRemainingTime] = useState<number | null>(null);
+  const SESSION_KEY_TTL_MINUTES = 1;
 
   const serverObjectIds = ["0x73d05d62c18d9374e3ea529e8e0ed6161da1a141a94d3f76ae3fe4e99356db75", "0xf5d14a81a982144ae441cd7d64b09027f116a468bd36e7eca494f750591623c8"];
 
@@ -159,17 +163,41 @@ export function PrivateData() {
     previousObjectIdsRef.current = currentIds;
   }, [objectsWithTimestamps]);
 
-  const handleDecrypt = async (obj: PrivateDataObject) => {
-    setIsDecrypting(obj.objectId);
+  useEffect(() => {
+    if (!sessionKey || !sessionKeyCreatedAt) {
+      setRemainingTime(null);
+      return;
+    }
 
-    const sessionKey = await SessionKey.create({
+    const updateRemainingTime = () => {
+      if (sessionKey.isExpired()) {
+        setSessionKey(null);
+        setSessionKeyCreatedAt(null);
+        setRemainingTime(0);
+        return;
+      }
+
+      const now = Date.now();
+      const elapsed = (now - sessionKeyCreatedAt) / 1000 / 60;
+      const remaining = Math.max(0, SESSION_KEY_TTL_MINUTES - elapsed);
+      setRemainingTime(remaining);
+    };
+
+    updateRemainingTime();
+    const interval = setInterval(updateRemainingTime, 1000);
+
+    return () => clearInterval(interval);
+  }, [sessionKey, sessionKeyCreatedAt]);
+
+  const createSessionKey = async (): Promise<SessionKey> => {
+    const newSessionKey = await SessionKey.create({
       address: currentAccount?.address as string,
       packageId: PACKAGE_ID,
-      ttlMin: 10,
+      ttlMin: SESSION_KEY_TTL_MINUTES,
       suiClient
     });
 
-    const message = await sessionKey.getPersonalMessage();
+    const message = await newSessionKey.getPersonalMessage();
 
     await new Promise<void>((resolve, reject) => {
       signPersonalMessage(
@@ -177,7 +205,9 @@ export function PrivateData() {
         {
           onSuccess: async ({ signature }) => {
             try {
-              await sessionKey.setPersonalMessageSignature(signature);
+              await newSessionKey.setPersonalMessageSignature(signature);
+              setSessionKey(newSessionKey);
+              setSessionKeyCreatedAt(Date.now());
               resolve();
             } catch (e) {
               reject(e);
@@ -190,6 +220,24 @@ export function PrivateData() {
         }
       );
     });
+
+    return newSessionKey;
+  };
+
+  const handleDecrypt = async (obj: PrivateDataObject) => {
+    setIsDecrypting(obj.objectId);
+
+    let currentSessionKey = sessionKey;
+
+    if (!currentSessionKey || currentSessionKey.isExpired()) {
+      try {
+        currentSessionKey = await createSessionKey();
+      } catch (error) {
+        console.error("Failed to create session key:", error);
+        setIsDecrypting(null);
+        return;
+      }
+    }
 
     const creatorBytes = fromHex(obj.creator);
     const idArray = new Uint8Array([...creatorBytes, ...obj.nonce]);
@@ -210,13 +258,13 @@ export function PrivateData() {
       await sealClient?.fetchKeys({
         ids: [idHex],
         txBytes: txBytesResult,
-        sessionKey,
+        sessionKey: currentSessionKey,
         threshold: ENCRYPTION_THRESHOLD,
       });
 
       const decryptedBytes = await sealClient?.decrypt({
         data: obj.data,
-        sessionKey,
+        sessionKey: currentSessionKey,
         txBytes: txBytesResult,
       }) as Uint8Array;
 
@@ -359,6 +407,21 @@ export function PrivateData() {
           </Flex>
         </Box>
       </Card>
+
+      {sessionKey && remainingTime !== null && (
+        <Card>
+          <Box p="3">
+            <Flex justify="between" align="center" gap="2">
+              <Text size="2" weight="medium">Session Key:</Text>
+              <Text size="2" color={remainingTime < .25 ? "red" : remainingTime < .75 ? "orange" : "green"}>
+                {remainingTime > 0
+                  ? `${Math.floor(remainingTime)}:${String(Math.floor((remainingTime % 1) * 60)).padStart(2, "0")} remaining`
+                  : "Expired - Please decrypt again"}
+              </Text>
+            </Flex>
+          </Box>
+        </Card>
+      )}
 
       <Card>
         <Box p="4">
